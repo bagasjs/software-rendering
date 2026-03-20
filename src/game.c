@@ -89,8 +89,8 @@ struct {
     size_t   count_is;
 
     // Fk so, uniform is basically just some sort of closure?
-    void *uniform;
-    V3f (*position_transformer)(V3f pos, void *uniform);
+    const void *uniform;
+    V3f (*position_transformer)(V3f pos, const void *uniform);
 } renderer = {0}; 
 
 void draw_triangle(V3f v1, V3f v2, V3f v3, Color c1, Color c2, Color c3)
@@ -176,9 +176,9 @@ typedef struct {
     V3f camera;
     V3f model;
 } CubeUniform;
-V3f place_cube_position_transformer(V3f pos, void *uniform_ptr)
+V3f place_cube_position_transformer(V3f pos, const void *uniform_ptr)
 {
-    CubeUniform *uniform = (CubeUniform*)uniform_ptr;
+    const CubeUniform *uniform = uniform_ptr;
     return v3f_add(uniform->model, v3f_add(pos, uniform->camera));
 }
 
