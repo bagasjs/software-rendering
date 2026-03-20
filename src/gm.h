@@ -42,6 +42,11 @@ typedef union V3f {
 #define v3ff(V) v2f((V), (V), (V))
 
 static inline V3f v3f_add(V3f a, V3f b) { return v3f(a.x + b.x, a.y + b.y, a.z + b.z); }
+static inline V3f v3f_sub(V3f a, V3f b) { return v3f(a.x - b.x, a.y - b.y, a.z - b.z); }
+static inline float v3f_dot(V3f a, V3f b) { return (a.x*b.x + a.y*b.y + a.z*b.z); }
+static inline V3f v3f_cross(V3f a, V3f b) {
+    return v3f(a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x);
+}
 
 // Stolen from https://github.com/tsoding/olive.c
 #define GM_SIGN(T, x) ((T)((x) > 0) - (T)((x) < 0))

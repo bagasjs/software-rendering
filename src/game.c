@@ -103,6 +103,15 @@ void draw_triangle(V3f v1, V3f v2, V3f v3, Color c1, Color c2, Color c3)
         v2 = renderer.position_transformer(v2, renderer.uniform);
         v3 = renderer.position_transformer(v3, renderer.uniform);
     }
+
+    // Backface culling https://en.wikipedia.org/wiki/Back-face_culling
+    // (View - V0) - P
+    //  ^ View is ignored since we have transformed the triangle
+    V3f L = v1;
+    V3f N = v3f_cross(v3f_sub(v3, v1), v3f_sub(v2, v1));
+    if(v3f_dot(L, N) >= 0.0f)
+        return;
+
     V2i pv1 = project_normalized_screen(project_3d_to_2d(v1));
     V2i pv2 = project_normalized_screen(project_3d_to_2d(v2));
     V2i pv3 = project_normalized_screen(project_3d_to_2d(v3));
@@ -209,11 +218,12 @@ void place_cube(V3f pos)
 
     static uint32_t cube_is[] = {
         0, 1, 2, 2, 3, 0, // Front
-        1, 5, 6, 6, 2, 1, // Right
-        4, 5, 6, 6, 7, 4, // Back
-        0, 4, 7, 7, 3, 0, // Left
-        0, 1, 4, 4, 5, 0, // Bottom
         3, 2, 6, 6, 7, 3, // Top
+        1, 5, 6, 6, 2, 1, // Right
+
+        5, 4, 7, 7, 6, 5, // Back
+        4, 5, 1, 1, 0, 4, // Bottom
+        4, 0, 3, 3, 7, 4, // Left
     };
     renderer_reset();
     for(size_t i = 0; i < GM_ARRAY_LEN(cube_is); ++i) {
