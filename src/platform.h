@@ -25,5 +25,6 @@ GameConfig game_init(void);
 void game_update(float dt);
 void game_on_keypress(int key);
 void game_on_keyrelease(int key);
+void game_on_cursormove(int x, int y);
 
 #endif // PLATFORM_H_

@@ -25,7 +25,7 @@ void debug_trace_this_frame_printf(const char *fmt, ...)
 #define DISPLAY_WIDTH  800
 #define DISPLAY_HEIGHT 600
 #define NEAR_CLIP 0.1f
-#define FAR_CLIP  5.0f
+#define FAR_CLIP  100.0f
 #define MAX_KEYS 256
 
 static Color display[DISPLAY_WIDTH*DISPLAY_HEIGHT] = {0};
@@ -33,6 +33,9 @@ static Color display[DISPLAY_WIDTH*DISPLAY_HEIGHT] = {0};
 static float izbuffer[DISPLAY_WIDTH*DISPLAY_HEIGHT] = {0}; 
 static bool prev_key_state[MAX_KEYS] = {0};
 static bool curr_key_state[MAX_KEYS] = {0};
+static bool cursor_moved = false;
+static V2f prev_cursor_pos = {0};
+static V2f curr_cursor_pos = {0};
 
 void game_on_keypress(int key)
 {
@@ -53,8 +56,60 @@ bool is_key_down(int key)     { return curr_key_state[key]; }
 bool is_key_released(int key) { return prev_key_state[key] && !curr_key_state[key]; }
 bool is_key_up(int key)       { return !curr_key_state[key]; }
 
+struct {
+    V3f position;
+    V3f front;
+    V3f up;
+    V3f right;
+    V3f world_up;
+    float yaw;
+    float pitch;
+    float mouse_sensitivity;
+    float movement_speed;
+    bool constrain_pitch;
+} camera = {0}; 
+
+void update_camera_state(void)
+{
+    camera.front.x  = cosf(gm_radians(camera.yaw)) * cos(gm_radians(camera.pitch));
+    camera.front.y  = sinf(gm_radians(camera.pitch));
+    camera.front.z  = sinf(gm_radians(camera.yaw)) * cos(gm_radians(camera.pitch));
+    camera.front = v3f_normalize(camera.front);
+    camera.right = v3f_normalize(v3f_cross(camera.front, camera.world_up));
+    camera.up    = v3f_normalize(v3f_cross(camera.right, camera.front));
+}
+
+void game_on_cursormove(int x, int y)
+{
+    cursor_moved = true;
+    prev_cursor_pos = curr_cursor_pos;
+    curr_cursor_pos = v2f(x, y);
+    V2f offset = v2f_sub(curr_cursor_pos, prev_cursor_pos);
+    offset.x *= camera.mouse_sensitivity;
+    offset.y *= camera.mouse_sensitivity;
+    camera.yaw   += offset.x;
+    camera.pitch += offset.y;
+    if (camera.constrain_pitch)
+    {
+        if (camera.pitch > 89.0f)
+            camera.pitch = 89.0f;
+        if (camera.pitch < -89.0f)
+            camera.pitch = -89.0f;
+    }
+    update_camera_state();
+}
+
 GameConfig game_init(void)
 {
+    camera.constrain_pitch = true;
+    camera.position = v3f(0.0f, 0.0f, 0.0f);
+    camera.world_up = v3f(0.0f, 1.0f, 0.0f);
+    camera.yaw      = -90.0f;
+    camera.pitch    =  0.0f;
+    camera.mouse_sensitivity = 0.1f;
+    camera.movement_speed    = 1.0f;
+    update_camera_state();
+
     return (GameConfig) {
         .dpy_width  = DISPLAY_WIDTH,
         .dpy_height = DISPLAY_HEIGHT,
@@ -234,14 +289,20 @@ void renderer_push_vertex(V3f pos, Color color)
 }
 
 static V3f camera_pos = v3f_static(0.0f, 0.0f, 0.0f);
+
 typedef struct {
     V3f camera;
     V3f model;
+    M4f view;
 } CubeUniform;
+
 V3f place_cube_vertex_shader(V3f pos, const void *uniform_ptr)
 {
     const CubeUniform *uniform = uniform_ptr;
     return v3f_add(uniform->model, v3f_add(pos, uniform->camera));
+    // V4f v = v4f(pos.x, pos.y, pos.z, 1.0f);
+    // v = v4f_dot_m4f(v, uniform->view);
+    // return v.xyz;
 }
 
 void place_cube(V3f pos)
@@ -285,9 +346,12 @@ void place_cube(V3f pos)
     for(size_t i = 0; i < GM_ARRAY_LEN(cube_vs); ++i) {
         renderer_push_vertex(v3f_add(cube_vs[i].pos, pos), cube_vs[i].color);
     }
+
+    M4f view = m4f_look_at(camera.position, v3f_add(camera.position, camera.front), camera.up);
     CubeUniform cube_uni = {0};
     cube_uni.camera = camera_pos;
     cube_uni.model  = pos;
+    cube_uni.view   = view;
     renderer.vertex_shader = place_cube_vertex_shader;
     renderer.uniform = &cube_uni;
     renderer_flush();
@@ -318,6 +382,9 @@ void game_update(float dt)
             display[i] = COLOR_BLACK;
         }
     }
+    if(cursor_moved) {
+        cursor_moved = false;
+    }
 
     if(is_key_down('p')) {
         trace_this_frame_enabled = true;
@@ -326,6 +393,10 @@ void game_update(float dt)
                 camera_pos.y,
                 camera_pos.z);
     }
+    // if(is_key_down('s')) camera.position = v3f_add(camera.position, v3f_mul_scalar(camera.front, camera.movement_speed));
+    // if(is_key_down('w')) camera.position = v3f_sub(camera.position, v3f_mul_scalar(camera.front, camera.movement_speed));
+    // if(is_key_down('a')) camera.position = v3f_sub(camera.position, v3f_mul_scalar(camera.right, camera.movement_speed));
+    // if(is_key_down('d')) camera.position = v3f_add(camera.position, v3f_mul_scalar(camera.right, camera.movement_speed));
 
     if(is_key_down('w')) camera_pos.z -= 0.1f;
     if(is_key_down('s')) camera_pos.z += 0.1f;

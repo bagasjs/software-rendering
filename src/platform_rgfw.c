@@ -24,6 +24,9 @@ int main(void)
             if(event.type == RGFW_windowClose) {
                 running = 0;
             }
+            if(event.type == RGFW_mousePosChanged) {
+                game_on_cursormove(event.mouse.x, event.mouse.y);
+            }
         }
         game_update(1.0f);
         RGFW_window_blitSurface(window, surface);
