@@ -4,9 +4,11 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#define GM_FLOAT_EPSILON 1e-6
 #define GM_ARRAY_LEN(xs) (sizeof(xs)/sizeof(*(xs)))
 #define GM_MAX(A, B) ((A) > (B) ? (A) : (B))
 #define GM_MIN(A, B) ((A) < (B) ? (A) : (B))
+#define GM_LERP(A, B, T) ((A) + (T)*((B) - (A)))
 
 typedef union V2i {
     struct { int x, y; };

@@ -4,8 +4,19 @@
 #ifndef NDEBUG
 #include <assert.h>
 #include <stdio.h>
+#include <stdarg.h>
+static bool trace_this_frame_enabled = false;
+void debug_trace_this_frame_printf(const char *fmt, ...)
+{
+    if(trace_this_frame_enabled) {
+        va_list ap;
+        va_start(ap, fmt);
+        vfprintf(stdout, fmt, ap);
+        va_end(ap);
+    }
+}
 #define DEBUG_ASSERT(COND) assert(COND)
-#define DEBUG_TRACE(...) printf(__VA_ARGS__)
+#define DEBUG_TRACE(...) debug_trace_this_frame_printf(__VA_ARGS__)
 #else
 #define DEBUG_ASSERT(COND) assert(COND)
 #define DEBUG_TRACE(...) printf(__VA_ARGS__)
@@ -18,7 +29,8 @@
 #define MAX_KEYS 256
 
 static Color display[DISPLAY_WIDTH*DISPLAY_HEIGHT] = {0};
-static float zbuffer[DISPLAY_WIDTH*DISPLAY_HEIGHT] = {0};
+// inversed z-buffer
+static float izbuffer[DISPLAY_WIDTH*DISPLAY_HEIGHT] = {0}; 
 static bool prev_key_state[MAX_KEYS] = {0};
 static bool curr_key_state[MAX_KEYS] = {0};
 
@@ -90,28 +102,11 @@ struct {
 
     // Fk so, uniform is basically just some sort of closure?
     const void *uniform;
-    V3f (*position_transformer)(V3f pos, const void *uniform);
+    V3f (*vertex_shader)(V3f pos, const void *uniform);
 } renderer = {0}; 
 
 void draw_triangle(V3f v1, V3f v2, V3f v3, Color c1, Color c2, Color c3)
 {
-    if(v1.z < NEAR_CLIP) return;
-    if(v2.z < NEAR_CLIP) return;
-    if(v3.z < NEAR_CLIP) return;
-    if(renderer.position_transformer) {
-        v1 = renderer.position_transformer(v1, renderer.uniform);
-        v2 = renderer.position_transformer(v2, renderer.uniform);
-        v3 = renderer.position_transformer(v3, renderer.uniform);
-    }
-
-    // Backface culling https://en.wikipedia.org/wiki/Back-face_culling
-    // (View - V0) - P
-    //  ^ View is ignored since we have transformed the triangle
-    V3f L = v1;
-    V3f N = v3f_cross(v3f_sub(v3, v1), v3f_sub(v2, v1));
-    if(v3f_dot(L, N) >= 0.0f)
-        return;
-
     V2i pv1 = project_normalized_screen(project_3d_to_2d(v1));
     V2i pv2 = project_normalized_screen(project_3d_to_2d(v2));
     V2i pv3 = project_normalized_screen(project_3d_to_2d(v3));
@@ -126,13 +121,16 @@ void draw_triangle(V3f v1, V3f v2, V3f v3, Color c1, Color c2, Color c3)
             if(barycentric(pv1, pv2, pv3, v2i(x, y), &u)) {
                 size_t i = DISPLAY_WIDTH * y + x;
                 int det = u.x + u.y + u.z;
-                // We do 1.0f/(...) or inverse it so the nearest would be bigger but the most far 
+                float z = (((float)u.x/det)*v1.z + ((float)u.y/det)*v2.z + ((float)u.z/det)*v3.z);
+                // We do 1.0f/z or inverse it so the nearest would be bigger but the most far 
                 // would have smaller z. This is useful so we can just reset zbuffer to 0 for
                 // each frame
-                float z = 1.0f/(((float)u.x/det)*v1.z + ((float)u.y/det)*v2.z + ((float)u.z/det)*v3.z);
-                if(z > zbuffer[i]) {
-                    zbuffer[i] = z;
-                    display[i] = mix_colors3(c1, c2, c3, u);
+                float iz = 1.0f/z;
+                if(iz > izbuffer[i]) {
+                    izbuffer[i] = iz;
+                    if(z >= NEAR_CLIP && z < FAR_CLIP) {
+                        display[i] = mix_colors3(c1, c2, c3, u);
+                    }
                 }
             }
         }
@@ -144,7 +142,22 @@ void renderer_reset(void)
     renderer.count_vs = 0;
     renderer.count_is = 0;
     renderer.uniform  = NULL;
-    renderer.position_transformer = NULL;
+    renderer.vertex_shader = NULL;
+}
+
+Vertex clip_line(Vertex c, Vertex u, float z)
+{
+    // Unclipped part (the result of clipping clipped line and unclipped line)
+    Vertex result = {0};
+    float t = (z - c.pos.z)/(u.pos.z - c.pos.z);
+    result.pos.z = z;
+    result.pos.x = (u.pos.x - c.pos.x)*t + c.pos.x;
+    result.pos.y = (u.pos.y - c.pos.y)*t + c.pos.y;
+    result.color.r = GM_LERP(u.color.r, c.color.r, t);
+    result.color.g = GM_LERP(u.color.g, c.color.g, t);
+    result.color.b = GM_LERP(u.color.b, c.color.b, t);
+    result.color.a = GM_LERP(u.color.a, c.color.a, t);
+    return result;
 }
 
 void renderer_flush(void)
@@ -156,13 +169,53 @@ void renderer_flush(void)
         DEBUG_ASSERT(i1 < renderer.count_vs);
         DEBUG_ASSERT(i2 < renderer.count_vs);
         DEBUG_ASSERT(i3 < renderer.count_vs);
-        draw_triangle(
-                renderer.vs[i1].pos, 
-                renderer.vs[i2].pos, 
-                renderer.vs[i3].pos, 
-                renderer.vs[i1].color, 
-                renderer.vs[i2].color, 
-                renderer.vs[i3].color);
+
+        Vertex v1 = renderer.vs[i1];
+        Vertex v2 = renderer.vs[i2];
+        Vertex v3 = renderer.vs[i3];
+
+        if(renderer.vertex_shader) {
+            v1.pos = renderer.vertex_shader(v1.pos, renderer.uniform);
+            v2.pos = renderer.vertex_shader(v2.pos, renderer.uniform);
+            v3.pos = renderer.vertex_shader(v3.pos, renderer.uniform);
+        }
+
+        // Backface culling https://en.wikipedia.org/wiki/Back-face_culling
+        // (View - V0) - P
+        //  ^ View is ignored since we have transformed the triangle
+        V3f L = v1.pos;
+        V3f N = v3f_cross(v3f_sub(v3.pos, v1.pos), v3f_sub(v2.pos, v1.pos));
+        if(v3f_dot(L, N) >= 0.0f)
+            continue;
+
+        Vertex unclip[3] = {0};
+        Vertex clip[3]   = {0};
+        uint32_t unclip_count = 0;
+        uint32_t clip_count   = 0;
+        if(v1.pos.z < NEAR_CLIP) clip[clip_count++] = v1; else unclip[unclip_count++] = v1;
+        if(v2.pos.z < NEAR_CLIP) clip[clip_count++] = v2; else unclip[unclip_count++] = v2;
+        if(v3.pos.z < NEAR_CLIP) clip[clip_count++] = v3; else unclip[unclip_count++] = v3;
+        switch(clip_count) {
+        case 0:
+            draw_triangle(v1.pos, v2.pos, v3.pos, v1.color, v2.color, v3.color);
+            break;
+        case 1:
+            {
+                Vertex a = clip_line(clip[0], unclip[0], NEAR_CLIP);
+                Vertex b = clip_line(clip[0], unclip[1], NEAR_CLIP);
+                draw_triangle(a.pos, unclip[0].pos, unclip[1].pos, a.color, unclip[0].color, unclip[1].color);
+                draw_triangle(b.pos, unclip[0].pos, unclip[1].pos, b.color, unclip[0].color, unclip[1].color);
+            } break;
+        case 2:
+            {
+                Vertex a = clip_line(clip[0], unclip[0], NEAR_CLIP);
+                Vertex b = clip_line(clip[1], unclip[0], NEAR_CLIP);
+                draw_triangle(a.pos, b.pos, unclip[0].pos, a.color, b.color, unclip[0].color);
+            } break;
+        case 3:
+        default:
+            break;
+        }
     }
 }
 
@@ -185,7 +238,7 @@ typedef struct {
     V3f camera;
     V3f model;
 } CubeUniform;
-V3f place_cube_position_transformer(V3f pos, const void *uniform_ptr)
+V3f place_cube_vertex_shader(V3f pos, const void *uniform_ptr)
 {
     const CubeUniform *uniform = uniform_ptr;
     return v3f_add(uniform->model, v3f_add(pos, uniform->camera));
@@ -235,7 +288,7 @@ void place_cube(V3f pos)
     CubeUniform cube_uni = {0};
     cube_uni.camera = camera_pos;
     cube_uni.model  = pos;
-    renderer.position_transformer = place_cube_position_transformer;
+    renderer.vertex_shader = place_cube_vertex_shader;
     renderer.uniform = &cube_uni;
     renderer_flush();
 }
@@ -261,12 +314,13 @@ void game_update(float dt)
     for(size_t y = 0; y < DISPLAY_HEIGHT; ++y) {
         for(size_t x = 0; x < DISPLAY_WIDTH; ++x) {
             size_t i = DISPLAY_WIDTH * y + x;
-            zbuffer[i] = 0.0f;
+            izbuffer[i] = 0.0f;
             display[i] = COLOR_BLACK;
         }
     }
 
     if(is_key_down('p')) {
+        trace_this_frame_enabled = true;
         DEBUG_TRACE("Camera: %f, %f, %f\n", 
                 camera_pos.x,
                 camera_pos.y,
@@ -277,5 +331,8 @@ void game_update(float dt)
     if(is_key_down('s')) camera_pos.z += 0.1f;
     if(is_key_down('a')) camera_pos.x += 0.1f;
     if(is_key_down('d')) camera_pos.x -= 0.1f;
-    place_cube(v3f(0.0f, 0.0f, 2.0f));
+    place_cube(v3f(-1.0f, 0.0f, 2.0f));
+    place_cube(v3f( 1.0f, 0.0f, 2.0f));
+
+    if(trace_this_frame_enabled) trace_this_frame_enabled = false;
 }
